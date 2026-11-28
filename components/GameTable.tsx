@@ -1,6 +1,7 @@
 'use client';
 
 import React, {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -741,7 +742,7 @@ export function GameTable({
     return Boolean(speakingByClientId[seatClientId]);
   };
 
-  const handleCopyInvite = async () => {
+  const handleCopyInvite = useCallback(async () => {
     if (typeof window === 'undefined') return;
     const url = `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(state.roomCode)}`;
     try {
@@ -751,7 +752,11 @@ export function GameTable({
     } catch {
       setCopiedInvite(false);
     }
-  };
+  }, [state.roomCode]);
+
+  const handleCopyInviteVoid = useCallback(() => {
+    void handleCopyInvite();
+  }, [handleCopyInvite]);
 
   const submitCall = (value: number) => {
     unlockAudio();
@@ -764,16 +769,19 @@ export function GameTable({
     });
   };
 
-  const handlePlayCard = (card: CardValue) => {
-    unlockAudio();
-    if (mySeatIndex === null || !canClickHandCard || state.phase !== 'PLAYING')
-      return;
-    onDispatchAction({
-      type: 'PLAY_CARD',
-      seatIndex: mySeatIndex,
-      card,
-    });
-  };
+  const handlePlayCard = useCallback(
+    (card: CardValue) => {
+      unlockAudio();
+      if (mySeatIndex === null || !canClickHandCard || state.phase !== 'PLAYING')
+        return;
+      onDispatchAction({
+        type: 'PLAY_CARD',
+        seatIndex: mySeatIndex,
+        card,
+      });
+    },
+    [mySeatIndex, canClickHandCard, state.phase, onDispatchAction],
+  );
 
   const renderPlaySlot = (
     slotName: 'North' | 'West' | 'East' | 'South',
@@ -1105,6 +1113,7 @@ export function GameTable({
       ref={tableRootRef}
       data-testid="game-table-root"
       data-rain-paused={lowDataMode ? 'true' : 'false'}
+      data-low-data={lowDataMode ? 'true' : 'false'}
       data-phase={state.phase}
       onPointerDown={() => unlockAudio()}
       className="bg-tabletop-photo fixed inset-0 flex h-dvh w-full flex-col overflow-hidden select-none"
@@ -1405,7 +1414,7 @@ export function GameTable({
                       useCustomScan={scanSet.has(card)}
                       playable={canClickHandCard}
                       disabled={!canClickHandCard}
-                      onClick={() => handlePlayCard(card)}
+                      onCardClick={handlePlayCard}
                     />
                   </div>
                 </div>
@@ -1428,7 +1437,7 @@ export function GameTable({
               chatMessages={chatMessages}
               onSendChat={onSendChat}
               onSpeakingMapChange={onSpeakingMapChange}
-              onCopyRoomCode={() => void handleCopyInvite()}
+              onCopyRoomCode={handleCopyInviteVoid}
               copiedRoom={copiedInvite}
               lang={lang}
             />
@@ -1621,7 +1630,7 @@ export function GameTable({
               chatMessages={chatMessages}
               onSendChat={onSendChat}
               onSpeakingMapChange={onSpeakingMapChange}
-              onCopyRoomCode={() => void handleCopyInvite()}
+              onCopyRoomCode={handleCopyInviteVoid}
               copiedRoom={copiedInvite}
               lang={lang}
             />
@@ -1659,7 +1668,7 @@ export function GameTable({
                       useCustomScan={scanSet.has(card)}
                       playable={canClickHandCard}
                       disabled={!canClickHandCard}
-                      onClick={() => handlePlayCard(card)}
+                      onCardClick={handlePlayCard}
                     />
                   </div>
                 </div>

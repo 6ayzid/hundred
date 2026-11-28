@@ -185,6 +185,34 @@ export function HundredApp({
         );
         seeded = true;
       }
+      if (window.localStorage.getItem(LOW_DATA_STORAGE_KEY) === null) {
+        const isJsdom =
+          typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent);
+        if (!isJsdom && typeof navigator !== 'undefined') {
+          const nav = navigator as Navigator & {
+            deviceMemory?: number;
+            connection?: { saveData?: boolean; effectiveType?: string };
+          };
+          const lowCores =
+            typeof nav.hardwareConcurrency === 'number' &&
+            nav.hardwareConcurrency > 0 &&
+            nav.hardwareConcurrency <= 4;
+          const lowMem =
+            typeof nav.deviceMemory === 'number' && nav.deviceMemory <= 2;
+          const saveData = Boolean(nav.connection?.saveData);
+          const slowNet =
+            nav.connection?.effectiveType === '2g' ||
+            nav.connection?.effectiveType === 'slow-2g';
+          const reducedMotion = Boolean(
+            typeof window.matchMedia === 'function' &&
+              window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+          );
+          if (lowCores || lowMem || saveData || slowNet || reducedMotion) {
+            window.localStorage.setItem(LOW_DATA_STORAGE_KEY, '1');
+            seeded = true;
+          }
+        }
+      }
       if (seeded) {
         window.dispatchEvent(new Event('storage'));
       }

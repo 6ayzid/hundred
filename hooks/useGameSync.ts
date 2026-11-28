@@ -39,10 +39,12 @@ import {
 export const BOT_TURN_DELAY_MS = 650;
 export const CLOCK_TICK_INTERVAL_MS = 200;
 export const SUPABASE_BOOTSTRAP_TIMEOUT_MS = 350;
+export const SUPABASE_JOIN_TIMEOUT_MS = 8000;
 const MAX_CHAT_LENGTH = 500;
 const LEGACY_CLIENT_ID_KEY = 'clientId';
 const LEGACY_SEAT_INDEX_KEY = 'seatIndex';
 const ALT_SEAT_INDEX_KEY = 'eksho_seat_index';
+const BROWSER_CLIENT_ID_KEY = 'eksho_browser_client_id';
 
 function generateUniqueClientId(): string {
   if (
@@ -61,8 +63,10 @@ function generateUniqueClientId(): string {
 }
 
 /**
- * Reads or initializes a unique per-tab `clientId` in `sessionStorage`
- * under both `eksho_client_id` and `clientId`.
+ * Reads or initializes a `clientId` in `sessionStorage` (under `eksho_client_id`
+ * and `clientId`), reusing `eksho_browser_client_id` from `localStorage` when
+ * available so multiple tabs in the same browser share one identity and cannot
+ * occupy two seats in the same room.
  */
 export function getOrInitSessionClientId(): string {
   if (typeof window === 'undefined') {
@@ -72,6 +76,7 @@ export function getOrInitSessionClientId(): string {
     const existing =
       window.sessionStorage.getItem(SESSION_CLIENT_ID_KEY)?.trim() ||
       window.sessionStorage.getItem(LEGACY_CLIENT_ID_KEY)?.trim() ||
+      window.localStorage.getItem(BROWSER_CLIENT_ID_KEY)?.trim() ||
       '';
     if (existing.length > 0) {
       window.sessionStorage.setItem(SESSION_CLIENT_ID_KEY, existing);
@@ -245,9 +250,17 @@ function hydrateInitialRoomState(
   username: string,
   syncMode: SyncMode,
   avatar?: AvatarConfig,
+  joinOnly = false,
 ): GameState | null {
   const cached = loadCachedGameState(normalizedRoomCode);
   if (cached) {
+    if (joinOnly) {
+      // On page refresh/reconnect with ?room=..., restore if this tab already holds a seat
+      if (findMySeatIndex(cached, clientId) !== null) {
+        return assignHumanSeat(cached, clientId, username, Date.now(), avatar);
+      }
+      return null;
+    }
     const seated = assignHumanSeat(cached, clientId, username, Date.now(), avatar);
     if (findMySeatIndex(seated, clientId) !== null) {
       return seated;
@@ -262,6 +275,10 @@ function hydrateInitialRoomState(
       );
     }
     return seated;
+  }
+
+  if (joinOnly) {
+    return null;
   }
 
   if (syncMode === 'local') {
@@ -424,7 +441,7 @@ export function useGameSync(options: UseGameSyncOptions): UseGameSyncResult {
     getSupabaseClient() !== null ? 'supabase' : 'local',
   );
   const [rawState, setState] = useState<GameState | null>(() => {
-    if (!validRoom || joinOnly) {
+    if (!validRoom) {
       return null;
     }
     return hydrateInitialRoomState(
@@ -433,6 +450,7 @@ export function useGameSync(options: UseGameSyncOptions): UseGameSyncResult {
       trimmedUsername,
       syncMode,
       avatar,
+      joinOnly,
     );
   });
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
@@ -474,15 +492,14 @@ export function useGameSync(options: UseGameSyncOptions): UseGameSyncResult {
       if (nextMode !== syncMode) {
         setSyncMode(nextMode);
       }
-      const nextHydrated = joinOnly
-        ? null
-        : hydrateInitialRoomState(
-            normalizedRoomCode,
-            clientId,
-            trimmedUsername,
-            nextMode,
-            avatar,
-          );
+      const nextHydrated = hydrateInitialRoomState(
+        normalizedRoomCode,
+        clientId,
+        trimmedUsername,
+        nextMode,
+        avatar,
+        joinOnly,
+      );
       setState(nextHydrated);
       setConnectionStatus(nextMode === 'supabase' ? 'connecting' : 'local');
       setPresenceMetas([]);
@@ -513,6 +530,7 @@ export function useGameSync(options: UseGameSyncOptions): UseGameSyncResult {
   const avatarRef = useRef<AvatarConfig | undefined>(avatar);
   const roomCodeRef = useRef<string>(normalizedRoomCode);
   const validRoomRef = useRef<boolean>(validRoom);
+  const roomUnavailableReasonRef = useRef<string | null>(roomUnavailableReason);
   const channelRef = useRef<RealtimeChannel | null>(null);
   const isSubscribedRef = useRef<boolean>(false);
   const broadcastChannelRef = useRef<BroadcastChannel | null>(null);
@@ -542,7 +560,8 @@ export function useGameSync(options: UseGameSyncOptions): UseGameSyncResult {
   useEffect(() => {
     roomCodeRef.current = normalizedRoomCode;
     validRoomRef.current = validRoom;
-  }, [normalizedRoomCode, validRoom]);
+    roomUnavailableReasonRef.current = roomUnavailableReason;
+  }, [normalizedRoomCode, validRoom, roomUnavailableReason]);
 
   // Ensure clientId is always written to sessionStorage on mount
   useEffect(() => {
@@ -827,6 +846,15 @@ export function useGameSync(options: UseGameSyncOptions): UseGameSyncResult {
             seatIdx,
             validRoomRef.current,
           );
+          if (seatIdx === null && incoming.phase === 'LOBBY') {
+            sendBroadcastEvent({
+              type: 'JOIN_REQUEST',
+              senderId: clientIdRef.current,
+              username: usernameRef.current,
+              ...(avatarRef.current ? { avatar: avatarRef.current } : {}),
+              preferredSeat: readStoredSeatForRoom(incoming.roomCode),
+            });
+          }
           return;
         }
 
@@ -901,6 +929,15 @@ export function useGameSync(options: UseGameSyncOptions): UseGameSyncResult {
     }
 
     const activeClientId = clientIdRef.current;
+    if (typeof window !== 'undefined') {
+      try {
+        if (!window.localStorage.getItem(BROWSER_CLIENT_ID_KEY)) {
+          window.localStorage.setItem(BROWSER_CLIENT_ID_KEY, activeClientId);
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    }
     const supabase = getSupabaseClient();
     const currentSyncMode: SyncMode = supabase !== null ? 'supabase' : 'local';
     joinedAtRef.current = Date.now();
@@ -1021,6 +1058,21 @@ export function useGameSync(options: UseGameSyncOptions): UseGameSyncResult {
             .then((data) => {
               if (relayCancelled) return;
               if (!data?.state) {
+                if (stateRef.current) {
+                  // Reconnecting player with cached seat: re-seed the relay
+                  return fetch(endpoint, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      type: 'SNAPSHOT',
+                      state: stateRef.current,
+                    }),
+                  })
+                    .then((res) => (res.ok ? res.json() : null))
+                    .then((seeded) => {
+                      if (seeded) adoptRelayPayload(seeded);
+                    });
+                }
                 setRoomUnavailableReason(
                   `Room ${normalizedRoomCode} wasn't found or has closed.`,
                 );
@@ -1119,6 +1171,45 @@ export function useGameSync(options: UseGameSyncOptions): UseGameSyncResult {
     channelRef.current = channel;
 
     let bootstrapTimer: ReturnType<typeof setTimeout> | null = null;
+    let fallbackCreateTimer: ReturnType<typeof setTimeout> | null = null;
+    let joinRetryInterval: ReturnType<typeof setInterval> | null = null;
+    const seenUnseatedClients = new Set<string>();
+
+    const clearJoinRetry = () => {
+      if (joinRetryInterval !== null) {
+        clearInterval(joinRetryInterval);
+        joinRetryInterval = null;
+      }
+    };
+
+    const emitJoinAndSync = () => {
+      if (!isSubscribedRef.current || !validRoomRef.current) return;
+      const current = stateRef.current;
+      const currentSeat =
+        findMySeatIndex(current, activeClientId) ??
+        readStoredSeatForRoom(normalizedRoomCode);
+
+      if (!current) {
+        sendBroadcastEvent({
+          type: 'REQUEST_SYNC',
+          senderId: activeClientId,
+        });
+      }
+
+      if (
+        findMySeatIndex(current, activeClientId) === null &&
+        (!current || current.phase === 'LOBBY') &&
+        !roomUnavailableReasonRef.current
+      ) {
+        sendBroadcastEvent({
+          type: 'JOIN_REQUEST',
+          senderId: activeClientId,
+          username: usernameRef.current,
+          ...(avatarRef.current ? { avatar: avatarRef.current } : {}),
+          preferredSeat: currentSeat,
+        });
+      }
+    };
 
     const syncPresenceFromChannel = () => {
       try {
@@ -1139,12 +1230,74 @@ export function useGameSync(options: UseGameSyncOptions): UseGameSyncResult {
           );
           if (reconciled !== current) {
             commitAndPersistState(reconciled, true);
+          } else if (current.phase === 'LOBBY' && isSubscribedRef.current) {
+            // Proactively send STATE_SNAPSHOT if a new unseated peer appeared in presence
+            const hasNewUnseatedPeer = metas.some(
+              (m) =>
+                m.clientId !== activeClientId &&
+                m.seatIndex === null &&
+                !seenUnseatedClients.has(m.clientId) &&
+                findMySeatIndex(current, m.clientId) === null,
+            );
+            if (hasNewUnseatedPeer) {
+              for (const m of metas) {
+                if (m.clientId !== activeClientId && m.seatIndex === null) {
+                  seenUnseatedClients.add(m.clientId);
+                }
+              }
+              sendBroadcastEvent({
+                type: 'STATE_SNAPSHOT',
+                senderId: activeClientId,
+                state: current,
+              });
+            }
           }
         }
       } catch {
         // Ignore presence read errors
       }
     };
+
+    const handleVisibilityChange = () => {
+      if (
+        typeof document === 'undefined' ||
+        document.visibilityState !== 'visible' ||
+        !validRoomRef.current ||
+        !isSubscribedRef.current
+      ) {
+        return;
+      }
+      const current = stateRef.current;
+      if (isHostRef.current && current) {
+        // Host returning from background (e.g. sharing invite link): broadcast latest snapshot
+        sendBroadcastEvent({
+          type: 'STATE_SNAPSHOT',
+          senderId: activeClientId,
+          state: current,
+        });
+      } else {
+        sendBroadcastEvent({
+          type: 'REQUEST_SYNC',
+          senderId: activeClientId,
+        });
+        if (
+          findMySeatIndex(current, activeClientId) === null &&
+          (!current || current.phase === 'LOBBY')
+        ) {
+          sendBroadcastEvent({
+            type: 'JOIN_REQUEST',
+            senderId: activeClientId,
+            username: usernameRef.current,
+            ...(avatarRef.current ? { avatar: avatarRef.current } : {}),
+            preferredSeat: readStoredSeatForRoom(normalizedRoomCode),
+          });
+        }
+      }
+    };
+
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
 
     // CRITICAL: Attach all `.on('presence', ...)` and `.on('broadcast', ...)`
     // listeners BEFORE calling `channel.subscribe(...)`
@@ -1217,14 +1370,39 @@ export function useGameSync(options: UseGameSyncOptions): UseGameSyncResult {
           });
         }
 
+        // Retry REQUEST_SYNC / JOIN_REQUEST until state is received & seated
+        if (
+          !stateRef.current ||
+          findMySeatIndex(stateRef.current, activeClientId) === null
+        ) {
+          clearJoinRetry();
+          joinRetryInterval = setInterval(() => {
+            const current = stateRef.current;
+            if (
+              !validRoomRef.current ||
+              roomUnavailableReasonRef.current ||
+              (current &&
+                (findMySeatIndex(current, activeClientId) !== null ||
+                  current.phase !== 'LOBBY'))
+            ) {
+              clearJoinRetry();
+              return;
+            }
+            emitJoinAndSync();
+          }, 1100);
+        }
+
         // If no state exists yet and no remote Host replies with STATE_SNAPSHOT:
         // - In joinOnly mode, report that the room wasn't found instead of creating a phantom room.
         // - In create mode, initialize lobby state as Seat 0 Host.
-        if (!stateRef.current) {
-          const waitMs = joinOnly ? 2600 : SUPABASE_BOOTSTRAP_TIMEOUT_MS;
+        if (!stateRef.current && bootstrapTimer === null) {
+          const waitMs = joinOnly
+            ? SUPABASE_JOIN_TIMEOUT_MS
+            : SUPABASE_BOOTSTRAP_TIMEOUT_MS;
           bootstrapTimer = setTimeout(() => {
             if (!stateRef.current && validRoomRef.current) {
               if (joinOnly) {
+                clearJoinRetry();
                 setRoomUnavailableReason(
                   `Room ${normalizedRoomCode} wasn't found or has closed.`,
                 );
@@ -1246,16 +1424,44 @@ export function useGameSync(options: UseGameSyncOptions): UseGameSyncResult {
                   avatarRef.current,
                 );
                 commitAndPersistState(created, true);
+              } else {
+                // Fallback if the other seated host failed to reply with a snapshot
+                fallbackCreateTimer = setTimeout(() => {
+                  if (!stateRef.current && validRoomRef.current) {
+                    const created = createInitialLobbyState(
+                      normalizedRoomCode,
+                      activeClientId,
+                      usernameRef.current,
+                      Date.now(),
+                      avatarRef.current,
+                    );
+                    commitAndPersistState(created, true);
+                  }
+                }, 3000);
               }
             }
           }, waitMs);
         }
+      } else if (
+        status === 'CHANNEL_ERROR' ||
+        status === 'TIMED_OUT' ||
+        status === 'CLOSED'
+      ) {
+        isSubscribedRef.current = false;
+        setConnectionStatus('connecting');
       }
     });
 
     return () => {
       if (bootstrapTimer !== null) {
         clearTimeout(bootstrapTimer);
+      }
+      if (fallbackCreateTimer !== null) {
+        clearTimeout(fallbackCreateTimer);
+      }
+      clearJoinRetry();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
       }
       if (typeof window !== 'undefined') {
         window.removeEventListener('storage', handleStorageEvent);
@@ -1359,7 +1565,7 @@ export function useGameSync(options: UseGameSyncOptions): UseGameSyncResult {
         ...(avatar ? { avatar } : {}),
         preferredSeat: mySeatIndex,
       });
-    } else if (syncMode !== 'supabase' && syncMode !== 'local') {
+    } else if (syncMode === 'local' && isHttpRelayEnabled()) {
       void fetch(`/api/rooms/${encodeURIComponent(normalizedRoomCode)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1383,6 +1589,7 @@ export function useGameSync(options: UseGameSyncOptions): UseGameSyncResult {
     syncMode,
     commitAndPersistState,
     sendBroadcastEvent,
+    isHttpRelayEnabled,
   ]);
 
   // Reconcile seat online status when Host changes or Presence updates
@@ -1425,6 +1632,8 @@ export function useGameSync(options: UseGameSyncOptions): UseGameSyncResult {
     const targetVersion = state.version;
     const targetMatchId = state.matchId;
 
+    let lastReportedSec: number | null = null;
+
     const evaluateDeadline = () => {
       const current = stateRef.current;
       if (
@@ -1441,7 +1650,11 @@ export function useGameSync(options: UseGameSyncOptions): UseGameSyncResult {
         ? now
         : now + clockOffsetRef.current;
       const nextRemaining = Math.max(0, current.turnDeadline - adjustedNow);
-      setRemainingMs(nextRemaining);
+      const nextSec = Math.ceil(nextRemaining / 1000);
+      if (lastReportedSec === null || nextSec !== lastReportedSec) {
+        lastReportedSec = nextSec;
+        setRemainingMs(nextRemaining);
+      }
 
       if (isHostRef.current) {
         // Active Host resolves turnDeadline immediately at +0ms grace delay
@@ -1654,7 +1867,7 @@ export function useGameSync(options: UseGameSyncOptions): UseGameSyncResult {
         return;
       }
 
-      if (isHostRef.current || syncMode === 'local') {
+      if (isHostRef.current || (syncMode === 'local' && !isHttpRelayEnabled())) {
         const nextState = applyAction(current, action, Date.now());
         if (nextState !== current && nextState.version > current.version) {
           commitAndPersistState(nextState, true);
@@ -1667,7 +1880,7 @@ export function useGameSync(options: UseGameSyncOptions): UseGameSyncResult {
         });
       }
     },
-    [syncMode, commitAndPersistState, sendBroadcastEvent],
+    [syncMode, commitAndPersistState, sendBroadcastEvent, isHttpRelayEnabled],
   );
 
   const sendChat = useCallback(

@@ -216,17 +216,26 @@
   }
 }
 
-/* Dreamy soft pastel rain streaks */
+/* Dreamy soft pastel rain streaks (GPU transform-composited, zero per-frame repaint) */
 @keyframes rain-fall {
   0% {
-    background-position: 0px 0px, 16px 24px;
+    transform: translate3d(0, -120px, 0);
   }
   100% {
-    background-position: -96px 240px, -80px 264px;
+    transform: translate3d(-48px, 120px, 0);
   }
 }
 
 .rain-overlay {
+  overflow: hidden;
+  opacity: 0.34;
+  pointer-events: none;
+}
+
+.rain-overlay::before {
+  content: "";
+  position: absolute;
+  inset: -140px -60px;
   background-image:
     repeating-linear-gradient(
       108deg,
@@ -249,27 +258,21 @@
   background-size: 96px 240px, 128px 240px;
   animation: rain-fall 1.25s linear infinite;
   animation-play-state: running;
-  opacity: 0.45;
-  mask-image: radial-gradient(
-    ellipse 62% 62% at 50% 50%,
-    rgba(0, 0, 0, 0.08) 0%,
-    rgba(0, 0, 0, 0.42) 68%,
-    rgba(0, 0, 0, 1) 100%
-  );
-  -webkit-mask-image: radial-gradient(
-    ellipse 62% 62% at 50% 50%,
-    rgba(0, 0, 0, 0.08) 0%,
-    rgba(0, 0, 0, 0.42) 68%,
-    rgba(0, 0, 0, 1) 100%
-  );
+  will-change: transform;
   pointer-events: none;
 }
 
 .rain-overlay.rain-paused,
 .rain-overlay[data-rain-paused="true"],
 [data-rain-paused="true"] .rain-overlay {
-  animation-play-state: paused;
   opacity: 0.14;
+}
+
+.rain-overlay.rain-paused::before,
+.rain-overlay[data-rain-paused="true"]::before,
+[data-rain-paused="true"] .rain-overlay::before {
+  animation-play-state: paused;
+  will-change: auto;
 }
 
 .rain-overlay.rain-hidden {
@@ -278,8 +281,11 @@
 
 @media (prefers-reduced-motion: reduce) {
   .rain-overlay {
-    animation-play-state: paused !important;
     opacity: 0.14;
+  }
+  .rain-overlay::before {
+    animation-play-state: paused !important;
+    will-change: auto;
   }
 }
 
@@ -369,13 +375,13 @@
 }
 
 .glass-pill {
-  background: rgba(255, 251, 247, 0.92);
+  background: rgba(255, 251, 247, 0.94);
   border: 1.5px solid rgba(244, 176, 190, 0.58);
   box-shadow:
     0 3px 0 rgba(235, 178, 190, 0.45),
-    0 8px 20px rgba(138, 82, 92, 0.13);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+    0 6px 14px rgba(138, 82, 92, 0.12);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
   color: #4a2e2b;
 }
 
@@ -438,12 +444,10 @@
   0% {
     opacity: 0.88;
     transform: perspective(700px) translate3d(0, -148px, 40px) scale(0.58) rotateX(-52deg) rotate(-5deg);
-    filter: drop-shadow(0 16px 16px rgba(74, 46, 43, 0.24));
   }
   58% {
     opacity: 1;
     transform: perspective(700px) translate3d(0, 6px, 8px) scale(1.04) rotateX(6deg) rotate(1.2deg);
-    filter: drop-shadow(0 8px 12px rgba(74, 46, 43, 0.2));
   }
   82% {
     opacity: 1;
@@ -452,7 +456,6 @@
   100% {
     opacity: 1;
     transform: perspective(700px) translate3d(0, 0, 0) scale(1) rotateX(0deg) rotate(0deg);
-    filter: drop-shadow(0 3px 6px rgba(74, 46, 43, 0.14));
   }
 }
 
@@ -460,12 +463,10 @@
   0% {
     opacity: 1;
     transform: perspective(700px) translate3d(0, 128px, 48px) scale(1.14) rotateX(16deg) rotate(-3deg);
-    filter: drop-shadow(0 18px 20px rgba(74, 46, 43, 0.24));
   }
   58% {
     opacity: 1;
     transform: perspective(700px) translate3d(0, -6px, 6px) scale(1.03) rotateX(-4deg) rotate(0.8deg);
-    filter: drop-shadow(0 8px 12px rgba(74, 46, 43, 0.18));
   }
   84% {
     opacity: 1;
@@ -474,7 +475,6 @@
   100% {
     opacity: 1;
     transform: perspective(700px) translate3d(0, 0, 0) scale(1) rotateX(0deg) rotate(0deg);
-    filter: drop-shadow(0 3px 6px rgba(74, 46, 43, 0.14));
   }
 }
 
@@ -482,12 +482,10 @@
   0% {
     opacity: 0.88;
     transform: perspective(700px) translate3d(-210px, 12px, 40px) scale(0.58) rotateY(58deg) rotate(-10deg);
-    filter: drop-shadow(0 16px 16px rgba(74, 46, 43, 0.24));
   }
   58% {
     opacity: 1;
     transform: perspective(700px) translate3d(6px, -2px, 8px) scale(1.04) rotateY(-5deg) rotate(1.4deg);
-    filter: drop-shadow(0 8px 12px rgba(74, 46, 43, 0.2));
   }
   82% {
     opacity: 1;
@@ -496,7 +494,6 @@
   100% {
     opacity: 1;
     transform: perspective(700px) translate3d(0, 0, 0) scale(1) rotateY(0deg) rotate(0deg);
-    filter: drop-shadow(0 3px 6px rgba(74, 46, 43, 0.14));
   }
 }
 
@@ -504,12 +501,10 @@
   0% {
     opacity: 0.88;
     transform: perspective(700px) translate3d(210px, 12px, 40px) scale(0.58) rotateY(-58deg) rotate(10deg);
-    filter: drop-shadow(0 16px 16px rgba(74, 46, 43, 0.24));
   }
   58% {
     opacity: 1;
     transform: perspective(700px) translate3d(-6px, -2px, 8px) scale(1.04) rotateY(5deg) rotate(-1.4deg);
-    filter: drop-shadow(0 8px 12px rgba(74, 46, 43, 0.2));
   }
   82% {
     opacity: 1;
@@ -518,7 +513,6 @@
   100% {
     opacity: 1;
     transform: perspective(700px) translate3d(0, 0, 0) scale(1) rotateY(0deg) rotate(0deg);
-    filter: drop-shadow(0 3px 6px rgba(74, 46, 43, 0.14));
   }
 }
 
@@ -556,7 +550,6 @@
   0% {
     opacity: 1;
     transform: perspective(500px) translate3d(0, 154px, 36px) scale(1.12) rotateX(14deg) rotate(-3deg);
-    filter: drop-shadow(0 14px 16px rgba(74, 46, 43, 0.22));
   }
   62% {
     opacity: 1;
@@ -601,17 +594,14 @@
   0% {
     opacity: 1;
     transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
-    filter: drop-shadow(0 3px 6px rgba(74, 46, 43, 0.16));
   }
   16% {
     opacity: 1;
     transform: translate3d(calc(var(--sweep-dx, 0px) * 0.04), -12px, 0) scale(1.06) rotate(calc(var(--sweep-rot, 0deg) * 0.25));
-    filter: drop-shadow(0 14px 16px rgba(74, 46, 43, 0.24));
   }
   84% {
     opacity: 1;
     transform: translate3d(var(--sweep-dx, 0px), var(--sweep-dy, 0px), 0) scale(var(--sweep-end-scale, 0.5)) rotate(var(--sweep-rot, 8deg));
-    filter: drop-shadow(0 6px 8px rgba(74, 46, 43, 0.18));
   }
   100% {
     opacity: 0;
@@ -721,17 +711,14 @@
   0% {
     opacity: 0.96;
     transform: perspective(600px) translate3d(0, 0, 0) scale(0.92) rotate(0deg);
-    filter: drop-shadow(0 8px 12px rgba(82, 62, 118, 0.28));
   }
   32% {
     opacity: 1;
     transform: perspective(600px) translate3d(calc(var(--deal-dx, 0px) * 0.36), calc(var(--deal-dy, 0px) * 0.36 - 14px), 24px) scale(1.04) rotate(calc(var(--deal-rot, 8deg) * 0.5));
-    filter: drop-shadow(0 14px 18px rgba(82, 62, 118, 0.3));
   }
   88% {
     opacity: 1;
     transform: perspective(600px) translate3d(var(--deal-dx, 0px), var(--deal-dy, 0px), 0) scale(0.76) rotate(var(--deal-rot, 10deg));
-    filter: drop-shadow(0 4px 8px rgba(82, 62, 118, 0.2));
   }
   100% {
     opacity: 0;
@@ -746,15 +733,12 @@
 @keyframes trick-win-glow {
   0% {
     transform: scale(1);
-    filter: drop-shadow(0 0 0 rgba(255, 200, 87, 0));
   }
   45% {
-    transform: scale(1.09) translateY(-6px);
-    filter: drop-shadow(0 0 18px rgba(255, 200, 87, 0.9));
+    transform: scale(1.08) translateY(-6px);
   }
   100% {
     transform: scale(1.04) translateY(-3px);
-    filter: drop-shadow(0 0 12px rgba(255, 200, 87, 0.7));
   }
 }
 
@@ -959,6 +943,27 @@
     animation: none !important;
   }
 }
+
+/* Low-data / low-end device lite mode: eliminate GPU blur & decorative infinite animations */
+[data-low-data="true"] .glass-pill,
+[data-low-data="true"] .backdrop-blur-sm,
+[data-low-data="true"] .backdrop-blur-xs,
+[data-low-data="true"] .backdrop-blur-\[2px\] {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+[data-low-data="true"] .glass-pill {
+  background: rgba(255, 251, 247, 0.97);
+}
+
+[data-low-data="true"] .animate-lantern-flicker,
+[data-low-data="true"] .animate-cute-float,
+[data-low-data="true"] .animate-sparkle-twinkle,
+[data-low-data="true"] .animate-pulse {
+  animation: none !important;
+}
+
 
 
 

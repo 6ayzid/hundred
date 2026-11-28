@@ -1049,4 +1049,157 @@ describe('Milestone 3: lib/supabaseClient.ts & hooks/useGameSync.ts', () => {
       expect(storedAfterFailover?.phase).toBe('PLAYING');
     });
   });
+
+  describe('7. Room Join Reliability & Refresh Reconnect', () => {
+    it('restores cached seat on page refresh even when joinOnly is true', () => {
+      const { mockSupabaseClient, channels } = createMockSupabaseEnvironment();
+      mockCreateClient.mockReturnValue(mockSupabaseClient);
+      process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://tangail.supabase.co';
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'anon-key-123';
+
+      window.sessionStorage.setItem('eksho_client_id', 'host-refresh-0');
+      const cached = createInitialLobbyState(
+        'TNG-RF11',
+        'host-refresh-0',
+        'HostRefresh',
+        Date.now(),
+      );
+      window.localStorage.setItem('eksho_state_TNG-RF11', JSON.stringify(cached));
+
+      const { result } = renderHook(() =>
+        useGameSync({
+          roomCode: 'TNG-RF11',
+          username: 'HostRefresh',
+          enabled: true,
+          joinOnly: true,
+        }),
+      );
+
+      expect(result.current.state).not.toBeNull();
+      expect(result.current.mySeatIndex).toBe(0);
+      expect(result.current.isHost).toBe(true);
+      expect(result.current.roomUnavailableReason).toBeNull();
+
+      act(() => {
+        channels[0].triggerSubscribe('SUBSCRIBED');
+        vi.advanceTimersByTime(9000);
+      });
+
+      expect(result.current.roomUnavailableReason).toBeNull();
+      expect(result.current.state?.roomCode).toBe('TNG-RF11');
+    });
+
+    it('retries REQUEST_SYNC and JOIN_REQUEST when host responds after >2.6s, and auto-sends JOIN_REQUEST if snapshot arrives unseated', () => {
+      const { mockSupabaseClient, channels } = createMockSupabaseEnvironment();
+      mockCreateClient.mockReturnValue(mockSupabaseClient);
+      process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://tangail.supabase.co';
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'anon-key-123';
+
+      window.sessionStorage.setItem('eksho_client_id', 'late-joiner-1');
+
+      const { result } = renderHook(() =>
+        useGameSync({
+          roomCode: 'TNG-LJ22',
+          username: 'LateJoiner',
+          enabled: true,
+          joinOnly: true,
+        }),
+      );
+
+      const channel = channels[0];
+      act(() => {
+        channel.triggerSubscribe('SUBSCRIBED');
+      });
+
+      // Advance 3500ms (past old 2600ms timeout) — must NOT fail yet and must have retried
+      act(() => {
+        vi.advanceTimersByTime(3500);
+      });
+
+      expect(result.current.roomUnavailableReason).toBeNull();
+      const joinCalls = channel.send.mock.calls.filter(
+        (c) => (c[0] as { event?: string })?.event === 'JOIN_REQUEST',
+      );
+      expect(joinCalls.length).toBeGreaterThanOrEqual(3);
+
+      // Host sends a LOBBY snapshot where joiner isn't seated yet
+      const lobbyState = createInitialLobbyState(
+        'TNG-LJ22',
+        'host-0',
+        'HostZero',
+        Date.now(),
+      );
+      const sendsBeforeSnapshot = channel.send.mock.calls.length;
+      act(() => {
+        channel.triggerBroadcast('STATE_SNAPSHOT', {
+          type: 'STATE_SNAPSHOT',
+          senderId: 'host-0',
+          state: lobbyState,
+        });
+      });
+
+      expect(result.current.state?.roomCode).toBe('TNG-LJ22');
+      expect(result.current.mySeatIndex).toBeNull();
+      // Should have immediately sent JOIN_REQUEST upon seeing unseated LOBBY snapshot
+      const sendsAfter = channel.send.mock.calls.slice(sendsBeforeSnapshot);
+      expect(
+        sendsAfter.some(
+          (c) => (c[0] as { event?: string })?.event === 'JOIN_REQUEST',
+        ),
+      ).toBe(true);
+
+      // Host then seats the joiner
+      const seatedState = assignHumanSeat(
+        lobbyState,
+        'late-joiner-1',
+        'LateJoiner',
+        Date.now(),
+      );
+      act(() => {
+        channel.triggerBroadcast('STATE_SNAPSHOT', {
+          type: 'STATE_SNAPSHOT',
+          senderId: 'host-0',
+          state: seatedState,
+        });
+      });
+
+      expect(result.current.mySeatIndex).toBe(1);
+      expect(result.current.roomUnavailableReason).toBeNull();
+    });
+
+    it('reuses browser clientId across tabs in the same browser so one browser cannot take two seats', () => {
+      const tab1 = renderHook(() =>
+        useGameSync({
+          roomCode: 'TNG-SB33',
+          username: 'PlayerOne',
+          enabled: true,
+        }),
+      );
+
+      const tab1ClientId = tab1.result.current.clientId;
+      expect(tab1.result.current.mySeatIndex).toBe(0);
+      expect(window.localStorage.getItem('eksho_browser_client_id')).toBe(
+        tab1ClientId,
+      );
+
+      // Simulate opening a brand-new tab in the same browser (empty sessionStorage, shared localStorage)
+      window.sessionStorage.clear();
+
+      const tab2 = renderHook(() =>
+        useGameSync({
+          roomCode: 'TNG-SB33',
+          username: 'PlayerOne',
+          enabled: true,
+          joinOnly: true,
+        }),
+      );
+
+      expect(tab2.result.current.clientId).toBe(tab1ClientId);
+      expect(tab2.result.current.mySeatIndex).toBe(0);
+      const humanSeats = tab2.result.current.state?.seats.filter(
+        (s) => s.type === 'HUMAN',
+      );
+      expect(humanSeats).toHaveLength(1);
+    });
+  });
 });

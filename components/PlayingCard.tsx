@@ -14,6 +14,7 @@ export interface PlayingCardProps {
   highlighted?: boolean;
   disabled?: boolean;
   onClick?: () => void;
+  onCardClick?: (value: CardValue) => void;
   className?: string;
   ariaLabel?: string;
   testId?: string;
@@ -138,6 +139,7 @@ function PlayingCardInner({
   highlighted = false,
   disabled = false,
   onClick,
+  onCardClick,
   className = '',
   ariaLabel,
   testId,
@@ -171,8 +173,9 @@ function PlayingCardInner({
 
   const accent = getCuteCardAccent(value);
   const showCornerCharms = size !== 'xs';
+  const hasClickHandler = Boolean(onClick || onCardClick);
 
-  const interactiveClasses = onClick
+  const interactiveClasses = hasClickHandler
     ? playable && !disabled
       ? 'cursor-pointer transition-transform duration-200 ease-out hover:-translate-y-7 hover:scale-[1.07] hover:-rotate-1 hover:shadow-[0_18px_32px_rgba(242,106,141,0.34)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ff7597] active:-translate-y-2 active:scale-[0.97]'
       : 'cursor-default opacity-95'
@@ -231,11 +234,14 @@ function PlayingCardInner({
       </>
     );
 
-  if (onClick) {
+  if (hasClickHandler) {
     return (
       <button
         type="button"
-        onClick={onClick}
+        onClick={() => {
+          onClick?.();
+          onCardClick?.(value);
+        }}
         disabled={disabled || !playable}
         aria-label={ariaLabel ?? `Play card ${value}`}
         data-testid={testId ?? `hand-card-${value}`}

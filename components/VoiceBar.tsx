@@ -321,7 +321,7 @@ interface TokenFetchState {
   failed: boolean;
 }
 
-export function VoiceBar({
+export const VoiceBar = React.memo(function VoiceBar({
   roomCode,
   username,
   clientId,
@@ -1238,6 +1238,6 @@ export function VoiceBar({
       ) : null}
     </div>
   );
-}
+});
 
 export default VoiceBar;

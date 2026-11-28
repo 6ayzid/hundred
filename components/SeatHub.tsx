@@ -44,7 +44,7 @@ export interface SeatHubProps {
 /**
  * Handcrafted customizable kawaii chibi SVG character portraits (< 2 KB, zero network bloat).
  */
-export function SeatAvatarGraphic({
+export const SeatAvatarGraphic = React.memo(function SeatAvatarGraphic({
   seat,
   avatar,
   variant,
@@ -263,7 +263,7 @@ export function SeatAvatarGraphic({
       )}
     </svg>
   );
-}
+});
 
 /**
  * Glowing circular SVG countdown timer ring mounted directly around the player's avatar.
@@ -293,7 +293,6 @@ function AvatarTimerRing({
           fill="none"
           stroke="#34d399"
           strokeWidth="5.5"
-          style={{ filter: 'drop-shadow(0 0 6px rgba(52, 211, 153, 0.85))' }}
         />
       </svg>
     );
@@ -307,9 +306,6 @@ function AvatarTimerRing({
   const circumference = 2 * Math.PI * radius;
   const dashOffset = circumference * (1 - progress);
   const strokeColor = isUrgent ? '#f25c84' : '#ff9f43';
-  const glowColor = isUrgent
-    ? 'rgba(242, 92, 132, 0.85)'
-    : 'rgba(255, 168, 76, 0.8)';
 
   return (
     <svg
@@ -339,8 +335,7 @@ function AvatarTimerRing({
         strokeDasharray={circumference}
         strokeDashoffset={dashOffset}
         style={{
-          transition: 'stroke-dashoffset 220ms linear, stroke 200ms ease',
-          filter: `drop-shadow(0 0 5px ${glowColor})`,
+          transition: 'stroke-dashoffset 950ms linear, stroke 200ms ease',
         }}
       />
     </svg>

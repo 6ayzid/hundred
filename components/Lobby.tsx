@@ -271,6 +271,8 @@ export function Lobby({
   return (
     <div
       data-testid="lobby-root"
+      data-low-data={lowDataMode ? 'true' : 'false'}
+      data-rain-paused={lowDataMode ? 'true' : 'false'}
       className="bg-tabletop-photo relative flex min-h-screen w-full flex-col items-center justify-start overflow-x-hidden px-3 py-4 sm:px-6 sm:py-6"
     >
       <div className="table-vignette fixed inset-0 z-0" aria-hidden="true" />
@@ -279,9 +281,10 @@ export function Lobby({
       <div
         data-testid="rain-overlay"
         aria-hidden="true"
+        data-rain-paused={lowDataMode ? 'true' : 'false'}
         className={`rain-overlay pointer-events-none fixed inset-0 z-10 ${
           rainEnabled ? '' : 'rain-hidden'
-        }`}
+        } ${lowDataMode ? 'rain-paused' : ''}`}
       />
 
       <main className="relative z-20 flex w-full max-w-2xl flex-col gap-3.5 sm:gap-4">
