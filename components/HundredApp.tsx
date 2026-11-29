@@ -221,13 +221,29 @@ export function HundredApp({
     }
   }, []);
 
+  const hasExistingSessionForInitial = (() => {
+    if (!isInitialRoomValid || typeof window === 'undefined') return false;
+    try {
+      const seatKey = `eksho_seat_${normalizedInitial}`;
+      if (window.sessionStorage.getItem(seatKey) !== null) return true;
+      return window.localStorage.getItem(`eksho_state_${normalizedInitial}`) !== null;
+    } catch {
+      return false;
+    }
+  })();
+
+  const [invitedRoomCode, setInvitedRoomCode] = useState<string | null>(
+    isInitialRoomValid && !hasExistingSessionForInitial ? normalizedInitial : null,
+  );
   const [joinCodeInput, setJoinCodeInput] = useState<string>(
     isInitialRoomValid ? normalizedInitial : '',
   );
   const [activeRoomCode, setActiveRoomCode] = useState<string | null>(
-    isInitialRoomValid ? normalizedInitial : null,
+    isInitialRoomValid && hasExistingSessionForInitial ? normalizedInitial : null,
   );
-  const [joinOnlyMode, setJoinOnlyMode] = useState<boolean>(isInitialRoomValid);
+  const [joinOnlyMode, setJoinOnlyMode] = useState<boolean>(
+    isInitialRoomValid && hasExistingSessionForInitial,
+  );
   const [pendingSoloRoom, setPendingSoloRoom] = useState<string | null>(null);
   const [roomNotice, setRoomNotice] = useState<string | null>(
     hasInitialRoomParam && !isInitialRoomValid
@@ -313,6 +329,7 @@ export function HundredApp({
       handleCompleteProfileSetup();
       setRoomNotice(null);
       setPendingSoloRoom(null);
+      setInvitedRoomCode(null);
       setJoinOnlyMode(mode === 'join');
       setActiveRoomCode(normalized);
       syncUrlRoomParam(normalized);
@@ -320,10 +337,22 @@ export function HundredApp({
     [handleCompleteProfileSetup, syncUrlRoomParam],
   );
 
+  const handleAcceptInvite = useCallback(() => {
+    if (!invitedRoomCode) return;
+    handleEnterRoom(invitedRoomCode, 'join');
+  }, [invitedRoomCode, handleEnterRoom]);
+
+  const handleDismissInvite = useCallback(() => {
+    setInvitedRoomCode(null);
+    setJoinCodeInput('');
+    syncUrlRoomParam(null);
+  }, [syncUrlRoomParam]);
+
   const handleQuickPlaySolo = useCallback(() => {
     const code = generateRoomCode();
     handleCompleteProfileSetup();
     setRoomNotice(null);
+    setInvitedRoomCode(null);
     setJoinOnlyMode(false);
     setPendingSoloRoom(code);
     setJoinCodeInput(code);
@@ -475,6 +504,9 @@ export function HundredApp({
       onCompleteProfileSetup={handleCompleteProfileSetup}
       joinCodeInput={joinCodeInput}
       onJoinCodeInputChange={setJoinCodeInput}
+      invitedRoomCode={invitedRoomCode}
+      onAcceptInvite={handleAcceptInvite}
+      onDismissInvite={handleDismissInvite}
       activeRoomCode={activeRoomCode}
       roomNotice={localizedNotice}
       onDismissNotice={() => setRoomNotice(null)}

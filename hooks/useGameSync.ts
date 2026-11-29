@@ -1053,63 +1053,75 @@ export function useGameSync(options: UseGameSyncOptions): UseGameSyncResult {
         };
 
         if (joinOnly) {
-          void fetch(endpoint, { cache: 'no-store' })
-            .then((res) => (res.ok ? res.json() : null))
-            .then((data) => {
-              if (relayCancelled) return;
-              if (!data?.state) {
-                if (stateRef.current) {
-                  // Reconnecting player with cached seat: re-seed the relay
-                  return fetch(endpoint, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                      type: 'SNAPSHOT',
-                      state: stateRef.current,
-                    }),
-                  })
-                    .then((res) => (res.ok ? res.json() : null))
-                    .then((seeded) => {
-                      if (seeded) adoptRelayPayload(seeded);
-                    });
-                }
-                setRoomUnavailableReason(
-                  `Room ${normalizedRoomCode} wasn't found or has closed.`,
-                );
-                return;
-              }
-              const s: GameState = data.state;
-              const existingSeat = findMySeatIndex(s, activeClientId);
-              if (existingSeat === null) {
-                if (s.phase !== 'LOBBY') {
+          const tryRelayJoin = (attempt: number) => {
+            if (relayCancelled) return;
+            void fetch(endpoint, { cache: 'no-store' })
+              .then((res) => (res.ok ? res.json() : null))
+              .then((data) => {
+                if (relayCancelled) return;
+                if (!data?.state) {
+                  if (stateRef.current) {
+                    // Reconnecting player with cached seat: re-seed the relay
+                    return fetch(endpoint, {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        type: 'SNAPSHOT',
+                        state: stateRef.current,
+                      }),
+                    })
+                      .then((res) => (res.ok ? res.json() : null))
+                      .then((seeded) => {
+                        if (seeded) adoptRelayPayload(seeded);
+                      });
+                  }
+                  if (attempt < 3) {
+                    window.setTimeout(() => tryRelayJoin(attempt + 1), 900);
+                    return;
+                  }
                   setRoomUnavailableReason(
-                    `Room ${normalizedRoomCode} is already in progress.`,
+                    `Room ${normalizedRoomCode} wasn't found or has closed.`,
                   );
                   return;
                 }
-                if (!s.seats.some((seat) => seat.type === 'EMPTY')) {
-                  setRoomUnavailableReason(
-                    `Room ${normalizedRoomCode} is full (4/4 players).`,
-                  );
-                  return;
+                const s: GameState = data.state;
+                const existingSeat = findMySeatIndex(s, activeClientId);
+                if (existingSeat === null) {
+                  if (s.phase !== 'LOBBY') {
+                    setRoomUnavailableReason(
+                      `Room ${normalizedRoomCode} is already in progress.`,
+                    );
+                    return;
+                  }
+                  if (!s.seats.some((seat) => seat.type === 'EMPTY')) {
+                    setRoomUnavailableReason(
+                      `Room ${normalizedRoomCode} is full (4/4 players).`,
+                    );
+                    return;
+                  }
                 }
-              }
-              return fetch(endpoint, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  type: 'JOIN',
-                  clientId: activeClientId,
-                  username: usernameRef.current,
-                  ...(avatarRef.current ? { avatar: avatarRef.current } : {}),
-                }),
+                return fetch(endpoint, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    type: 'JOIN',
+                    clientId: activeClientId,
+                    username: usernameRef.current,
+                    ...(avatarRef.current ? { avatar: avatarRef.current } : {}),
+                  }),
+                })
+                  .then((res) => (res.ok ? res.json() : null))
+                  .then((joined) => {
+                    if (joined) adoptRelayPayload(joined);
+                  });
               })
-                .then((res) => (res.ok ? res.json() : null))
-                .then((joined) => {
-                  if (joined) adoptRelayPayload(joined);
-                });
-            })
-            .catch(() => {});
+              .catch(() => {
+                if (attempt < 3 && !relayCancelled) {
+                  window.setTimeout(() => tryRelayJoin(attempt + 1), 900);
+                }
+              });
+          };
+          tryRelayJoin(1);
         } else {
           void fetch(endpoint, {
             method: 'POST',

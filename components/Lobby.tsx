@@ -56,6 +56,9 @@ export interface LobbyProps {
   onCompleteProfileSetup?: () => void;
   joinCodeInput: string;
   onJoinCodeInputChange: (code: string) => void;
+  invitedRoomCode?: string | null;
+  onAcceptInvite?: () => void;
+  onDismissInvite?: () => void;
   activeRoomCode: string | null;
   roomNotice?: string | null;
   onDismissNotice?: () => void;
@@ -98,6 +101,9 @@ export function Lobby({
   onCompleteProfileSetup,
   joinCodeInput,
   onJoinCodeInputChange,
+  invitedRoomCode = null,
+  onAcceptInvite,
+  onDismissInvite,
   activeRoomCode,
   roomNotice,
   onDismissNotice,
@@ -134,7 +140,7 @@ export function Lobby({
   const nicknameInputRef = useRef<HTMLInputElement | null>(null);
 
   const currentAvatar = avatar ?? DEFAULT_AVATAR;
-  const isCustomizerOpen = customizerOverride ?? !profileCustomized;
+  const isCustomizerOpen = customizerOverride ?? (!profileCustomized && !invitedRoomCode);
 
   const ensureValidName = (): boolean => {
     if (!nickname.trim()) {
@@ -396,6 +402,96 @@ export function Lobby({
         {/* Pre-Room Home Screen */}
         {!activeRoomCode && (
           <>
+            {/* Prominent Invite Join Card when arriving via ?room= invite link */}
+            {invitedRoomCode && (
+              <section
+                data-testid="invite-join-card"
+                className="animate-panel-enter rounded-3xl border-2 border-[#ff8fab] bg-gradient-to-br from-[#fff5f8] via-[#fffaf7] to-[#eef5ff] p-5 shadow-[0_9px_0_#f2b8c6,0_18px_36px_rgba(224,72,114,0.18)] sm:p-6"
+              >
+                <div className="flex flex-col gap-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border-2 border-[#ffc2d1] bg-[#ffe4ec] text-[#d63663] shadow-xs">
+                        <Users className="h-6 w-6" />
+                      </div>
+                      <div>
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[#ffe4ec] px-2.5 py-0.5 text-[11px] font-extrabold uppercase tracking-wide text-[#c9305b]">
+                          {t.inviteBadge}
+                        </span>
+                        <h2 className="mt-1 text-lg font-extrabold leading-snug text-[#4a2e2b] sm:text-xl">
+                          {t.inviteTitle(invitedRoomCode)}
+                        </h2>
+                        <p className="mt-0.5 text-xs font-semibold text-[#7a5855] sm:text-sm">
+                          {t.inviteSub}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Quick Name Row */}
+                  <div className="flex items-center gap-2 rounded-2xl border-2 border-[#ffd4df] bg-white p-2 shadow-inner">
+                    <div className="h-9 w-9 shrink-0 overflow-hidden rounded-xl border border-[#ffd4df] bg-[#fff4f6]">
+                      <SeatAvatarGraphic avatar={currentAvatar} size={36} />
+                    </div>
+                    <input
+                      type="text"
+                      maxLength={18}
+                      value={nickname}
+                      onChange={(e) => {
+                        onNicknameChange(e.target.value);
+                        if (errorMsg) setErrorMsg(null);
+                      }}
+                      placeholder={t.nicknamePlaceholder}
+                      aria-label={t.nicknameLabel}
+                      data-testid="invite-nickname-input"
+                      className="min-w-0 flex-1 bg-transparent px-2 py-1 text-sm font-extrabold text-[#4a2e2b] placeholder:text-[#b79491] focus:outline-none sm:text-base"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleRandomNameClick}
+                      title={t.randomName}
+                      aria-label={t.randomName}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-[#ffd4df] bg-[#fff3f6] px-2.5 py-1.5 text-xs font-extrabold text-[#c93e65] transition hover:bg-[#ffe4ec] active:scale-95"
+                    >
+                      <Dices className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+
+                  {/* Big CTA Join Button + Secondary Back */}
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                    <button
+                      type="button"
+                      data-testid="accept-invite-btn"
+                      onClick={() => {
+                        unlockAudio();
+                        if (!ensureValidName()) return;
+                        if (onAcceptInvite) {
+                          onAcceptInvite();
+                        } else {
+                          onEnterRoom(invitedRoomCode, 'join');
+                        }
+                      }}
+                      className="flex flex-1 items-center justify-center gap-2.5 rounded-2xl border-2 border-[#2ca368] bg-gradient-to-b from-[#4dd692] to-[#34b375] px-6 py-4 text-base font-extrabold text-white shadow-[0_7px_0_#218854,0_14px_24px_rgba(44,163,104,0.28)] transition hover:brightness-105 active:translate-y-[2px] active:shadow-[0_4px_0_#218854] sm:text-lg"
+                    >
+                      <Play className="h-5 w-5 fill-current" />
+                      <span>{t.inviteJoinCta(invitedRoomCode)}</span>
+                    </button>
+
+                    {onDismissInvite && (
+                      <button
+                        type="button"
+                        data-testid="dismiss-invite-btn"
+                        onClick={onDismissInvite}
+                        className="rounded-2xl border-2 border-[#f0cfd7] bg-white px-4 py-3 text-xs font-extrabold text-[#7d5855] transition hover:bg-[#fff3f6] sm:py-4"
+                      >
+                        {t.inviteBackHome}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </section>
+            )}
+
             {/* Block 1: Collapsible Identity & Visual Avatar Customizer */}
             {isCustomizerOpen && (
             <section
