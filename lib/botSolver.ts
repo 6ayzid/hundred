@@ -679,6 +679,10 @@ export function computeLegacyBotCard(
   const needed = Math.max(0, (seat.call ?? 0) - seat.capturedPoints);
   const currentTrick = Array.isArray(state.currentTrick) ? state.currentTrick : [];
 
+  if (state.trickNumber === 1 && currentTrick.length === 0 && sorted.includes(1)) {
+    return 1;
+  }
+
   if (needed === 0) {
     if (currentTrick.length > 0) {
       const currentMax = Math.max(...currentTrick.map((p) => p.card));
