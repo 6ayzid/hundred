@@ -723,7 +723,6 @@ export function useGameSync(options: UseGameSyncOptions): UseGameSyncResult {
       }
 
       if (
-        !channel &&
         validRoomRef.current &&
         roomCodeRef.current &&
         isHttpRelayEnabled()
@@ -1052,76 +1051,83 @@ export function useGameSync(options: UseGameSyncOptions): UseGameSyncResult {
           }
         };
 
-        if (joinOnly) {
-          const tryRelayJoin = (attempt: number) => {
-            if (relayCancelled) return;
-            void fetch(endpoint, { cache: 'no-store' })
-              .then((res) => (res.ok ? res.json() : null))
-              .then((data) => {
-                if (relayCancelled) return;
-                if (!data?.state) {
-                  if (stateRef.current) {
-                    // Reconnecting player with cached seat: re-seed the relay
-                    return fetch(endpoint, {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({
-                        type: 'SNAPSHOT',
-                        state: stateRef.current,
-                      }),
-                    })
-                      .then((res) => (res.ok ? res.json() : null))
-                      .then((seeded) => {
-                        if (seeded) adoptRelayPayload(seeded);
-                      });
-                  }
-                  if (attempt < 3) {
-                    window.setTimeout(() => tryRelayJoin(attempt + 1), 900);
-                    return;
-                  }
+        let localJoinRetryTimer: ReturnType<typeof setTimeout> | null = null;
+
+        const attemptLocalJoin = (attempt: number) => {
+          if (relayCancelled) return;
+          void fetch(endpoint, { cache: 'no-store' })
+            .then((res) => (res.ok ? res.json() : null))
+            .then((data) => {
+              if (relayCancelled) return;
+              if (!data?.state) {
+                if (stateRef.current) {
+                  // Reconnecting player with cached seat: re-seed the relay
+                  return fetch(endpoint, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      type: 'SNAPSHOT',
+                      state: stateRef.current,
+                    }),
+                  })
+                    .then((res) => (res.ok ? res.json() : null))
+                    .then((seeded) => {
+                      if (seeded) adoptRelayPayload(seeded);
+                    });
+                }
+                if (attempt < 5) {
+                  localJoinRetryTimer = setTimeout(() => {
+                    attemptLocalJoin(attempt + 1);
+                  }, 800);
+                  return;
+                }
+                setRoomUnavailableReason(
+                  `Room ${normalizedRoomCode} wasn't found or has closed.`,
+                );
+                return;
+              }
+              const s: GameState = data.state;
+              const existingSeat = findMySeatIndex(s, activeClientId);
+              if (existingSeat === null) {
+                if (s.phase !== 'LOBBY') {
                   setRoomUnavailableReason(
-                    `Room ${normalizedRoomCode} wasn't found or has closed.`,
+                    `Room ${normalizedRoomCode} is already in progress.`,
                   );
                   return;
                 }
-                const s: GameState = data.state;
-                const existingSeat = findMySeatIndex(s, activeClientId);
-                if (existingSeat === null) {
-                  if (s.phase !== 'LOBBY') {
-                    setRoomUnavailableReason(
-                      `Room ${normalizedRoomCode} is already in progress.`,
-                    );
-                    return;
-                  }
-                  if (!s.seats.some((seat) => seat.type === 'EMPTY')) {
-                    setRoomUnavailableReason(
-                      `Room ${normalizedRoomCode} is full (4/4 players).`,
-                    );
-                    return;
-                  }
+                if (!s.seats.some((seat) => seat.type === 'EMPTY')) {
+                  setRoomUnavailableReason(
+                    `Room ${normalizedRoomCode} is full (4/4 players).`,
+                  );
+                  return;
                 }
-                return fetch(endpoint, {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    type: 'JOIN',
-                    clientId: activeClientId,
-                    username: usernameRef.current,
-                    ...(avatarRef.current ? { avatar: avatarRef.current } : {}),
-                  }),
-                })
-                  .then((res) => (res.ok ? res.json() : null))
-                  .then((joined) => {
-                    if (joined) adoptRelayPayload(joined);
-                  });
+              }
+              return fetch(endpoint, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  type: 'JOIN',
+                  clientId: activeClientId,
+                  username: usernameRef.current,
+                  ...(avatarRef.current ? { avatar: avatarRef.current } : {}),
+                }),
               })
-              .catch(() => {
-                if (attempt < 3 && !relayCancelled) {
-                  window.setTimeout(() => tryRelayJoin(attempt + 1), 900);
-                }
-              });
-          };
-          tryRelayJoin(1);
+                .then((res) => (res.ok ? res.json() : null))
+                .then((joined) => {
+                  if (joined) adoptRelayPayload(joined);
+                });
+            })
+            .catch(() => {
+              if (!relayCancelled && attempt < 5) {
+                localJoinRetryTimer = setTimeout(() => {
+                  attemptLocalJoin(attempt + 1);
+                }, 800);
+              }
+            });
+        };
+
+        if (joinOnly) {
+          attemptLocalJoin(0);
         } else {
           void fetch(endpoint, {
             method: 'POST',
@@ -1149,6 +1155,27 @@ export function useGameSync(options: UseGameSyncOptions): UseGameSyncResult {
             })
             .catch(() => {});
         }, 1200);
+
+        return () => {
+          relayCancelled = true;
+          if (localJoinRetryTimer !== null) {
+            clearTimeout(localJoinRetryTimer);
+          }
+          if (relayInterval) {
+            clearInterval(relayInterval);
+          }
+          if (typeof window !== 'undefined') {
+            window.removeEventListener('storage', handleStorageEvent);
+          }
+          if (localBc) {
+            try {
+              localBc.close();
+            } catch {
+              // Ignore close errors
+            }
+            broadcastChannelRef.current = null;
+          }
+        };
       }
 
       return () => {
@@ -1404,6 +1431,60 @@ export function useGameSync(options: UseGameSyncOptions): UseGameSyncResult {
           }, 1100);
         }
 
+        if (
+          joinOnly &&
+          !stateRef.current &&
+          isHttpRelayEnabled()
+        ) {
+          const endpoint = `/api/rooms/${encodeURIComponent(normalizedRoomCode)}`;
+          window.setTimeout(() => {
+            if (stateRef.current || !validRoomRef.current || roomUnavailableReasonRef.current) {
+              return;
+            }
+            void fetch(endpoint, { cache: 'no-store' })
+              .then((res) => (res.ok ? res.json() : null))
+              .then((data) => {
+                if (!data?.state || !isValidGameState(data.state) || stateRef.current || !validRoomRef.current) {
+                  return;
+                }
+                const s: GameState = data.state;
+                const existingSeat = findMySeatIndex(s, activeClientId);
+                if (existingSeat === null) {
+                  if (s.phase !== 'LOBBY') {
+                    setRoomUnavailableReason(
+                      `Room ${normalizedRoomCode} is already in progress.`,
+                    );
+                    return;
+                  }
+                  if (!s.seats.some((seat) => seat.type === 'EMPTY')) {
+                    setRoomUnavailableReason(
+                      `Room ${normalizedRoomCode} is full (4/4 players).`,
+                    );
+                    return;
+                  }
+                }
+                void fetch(endpoint, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    type: 'JOIN',
+                    clientId: activeClientId,
+                    username: usernameRef.current,
+                    ...(avatarRef.current ? { avatar: avatarRef.current } : {}),
+                  }),
+                })
+                  .then((res) => (res.ok ? res.json() : null))
+                  .then((joined) => {
+                    if (joined?.state && isValidGameState(joined.state) && validRoomRef.current) {
+                      commitAndPersistState(joined.state, true);
+                    }
+                  })
+                  .catch(() => {});
+              })
+              .catch(() => {});
+          }, 2500);
+        }
+
         // If no state exists yet and no remote Host replies with STATE_SNAPSHOT:
         // - In joinOnly mode, report that the room wasn't found instead of creating a phantom room.
         // - In create mode, initialize lobby state as Seat 0 Host.
@@ -1461,6 +1542,16 @@ export function useGameSync(options: UseGameSyncOptions): UseGameSyncResult {
       ) {
         isSubscribedRef.current = false;
         setConnectionStatus('connecting');
+        if (joinOnly && !stateRef.current && bootstrapTimer === null) {
+          bootstrapTimer = setTimeout(() => {
+            if (!stateRef.current && validRoomRef.current) {
+              clearJoinRetry();
+              setRoomUnavailableReason(
+                `Room ${normalizedRoomCode} wasn't found or has closed.`,
+              );
+            }
+          }, SUPABASE_JOIN_TIMEOUT_MS);
+        }
       }
     });
 
